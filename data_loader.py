@@ -20,7 +20,7 @@ class DataLoader:
 
             rows = []
             for symbol in self.default_symbols:
-                row = self._load_symbol_market_data(symbol)
+                row = self.get_symbol_market_data(symbol)
                 if row:
                     rows.append(row)
 
@@ -35,7 +35,7 @@ class DataLoader:
             logger.error(f"Error loading market data: {e}", exc_info=True)
             return pd.DataFrame()
 
-    def _load_symbol_market_data(self, symbol):
+    def get_symbol_market_data(self, symbol):
         """Загрузка и расчет метрик по одному тикеру"""
         try:
             ticker = yf.Ticker(symbol)
@@ -88,7 +88,7 @@ class DataLoader:
         return rsi.fillna(50)
 
     def load_news_data(self):
-        """Загрузка новостей по всем тикерам"""
+        """Загрузка новостей по default_symbols"""
         try:
             logger.info("Loading news data from yfinance...")
 
@@ -163,25 +163,29 @@ class DataLoader:
 
     def get_news_for_symbol(self, symbol, limit=5):
         """Получить новости для конкретного тикера"""
-        if self.news_data is None:
-            self.load_news_data()
+        try:
+            symbol_news = self._load_symbol_news(symbol, limit=max(limit, 10))
 
-        if self.news_data is None or self.news_data.empty:
+            if not symbol_news:
+                return []
+
+            df = pd.DataFrame(symbol_news)
+
+            if df.empty or "title" not in df.columns:
+                return []
+
+            if "date" in df.columns:
+                try:
+                    df = df.sort_values("date", ascending=False)
+                except Exception:
+                    pass
+
+            titles = df["title"].dropna().astype(str).drop_duplicates().tolist()
+            return titles[:limit]
+
+        except Exception as e:
+            logger.error(f"Error getting news for {symbol}: {e}", exc_info=True)
             return []
-
-        symbol_news = self.news_data[self.news_data["symbol"] == symbol]
-
-        if symbol_news.empty:
-            return []
-
-        if "date" in symbol_news.columns:
-            try:
-                symbol_news = symbol_news.sort_values("date", ascending=False)
-            except Exception:
-                pass
-
-        titles = symbol_news["title"].dropna().astype(str).drop_duplicates().tolist()
-        return titles[:limit]
 
     def get_comparison_data(self, symbol_a, symbol_b, days=30):
         """

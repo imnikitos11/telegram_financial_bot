@@ -94,10 +94,64 @@ def safe_edit_message(chat_id, message_id, text):
         )
 
 
-def build_refresh_keyboard():
+def build_refresh_keyboard(symbol=None):
     keyboard = InlineKeyboardMarkup()
-    keyboard.add(InlineKeyboardButton("🔄 Обновить анализ", callback_data="refresh"))
+    if symbol:
+        keyboard.add(InlineKeyboardButton("🔄 Обновить анализ", callback_data=f"refresh:{symbol}"))
+    else:
+        keyboard.add(InlineKeyboardButton("🔄 Обновить анализ", callback_data="refresh"))
     return keyboard
+
+
+def parse_analyze_command(text: str):
+    """
+    Поддерживает:
+    /analyze AAPL
+    /analyze@BotName AAPL
+    """
+    if not text:
+        return None
+
+    parts = text.strip().split()
+    if len(parts) < 2:
+        return None
+
+    command = parts[0]
+    symbol = parts[1].upper().strip()
+
+    if "@" in command:
+        command = command.split("@")[0]
+
+    if command != "/analyze":
+        return None
+
+    return symbol
+
+
+def parse_compare_command(text: str):
+    """
+    Поддерживает:
+    /compare AAPL MSFT
+    /compare@BotName AAPL MSFT
+    """
+    if not text:
+        return None, None
+
+    parts = text.strip().split()
+    if len(parts) < 3:
+        return None, None
+
+    command = parts[0]
+    symbol_a = parts[1].upper().strip()
+    symbol_b = parts[2].upper().strip()
+
+    if "@" in command:
+        command = command.split("@")[0]
+
+    if command != "/compare":
+        return None, None
+
+    return symbol_a, symbol_b
 
 
 # =========================
@@ -111,7 +165,7 @@ def start(message):
 Привет! Бот загружает реальные рыночные данные, анализирует новостной фон и формирует краткий отчет через локальную LLM.
 
 *Команды:*
-/analyze - Анализ рынка
+/analyze AAPL - Анализ выбранного тикера
 /compare AAPL MSFT - Сравнение двух тикеров за 30 дней
 /help - Помощь
 
@@ -128,8 +182,14 @@ def help_cmd(message):
 *Доступные команды:*
 /start - Приветствие
 /help - Эта справка
-/analyze - Получить анализ рынка
+/analyze AAPL - Анализ выбранного тикера
 /compare AAPL MSFT - Сравнение двух тикеров за 30 дней
+
+*Примеры:*
+`/analyze TSLA`
+`/analyze BTC-USD`
+`/compare AAPL MSFT`
+`/compare TSLA NVDA`
 
 *Что делает бот:*
 - загружает рыночные данные
@@ -147,29 +207,42 @@ def help_cmd(message):
 @bot.message_handler(commands=["analyze"])
 def analyze(message):
     try:
-        bot.send_chat_action(message.chat.id, "typing")
-        status = bot.send_message(message.chat.id, "🔍 Загружаю данные и провожу анализ...")
+        symbol = parse_analyze_command(message.text)
 
-        market_data = data_loader.load_market_data()
-        if market_data is None or market_data.empty:
-            safe_edit_message(
-                message.chat.id,
-                status.message_id,
-                "❌ Не удалось загрузить рыночные данные."
+        if not symbol:
+            bot.reply_to(
+                message,
+                "Использование:\n"
+                "/analyze AAPL\n\n"
+                "Формат: /analyze <ТИКЕР>\n\n"
+                "Примеры:\n"
+                "/analyze TSLA\n"
+                "/analyze NVDA\n"
+                "/analyze BTC-USD"
             )
             return
 
-        first_symbol = market_data.iloc[0]
-        symbol = first_symbol.get("symbol", "Unknown")
+        bot.send_chat_action(message.chat.id, "typing")
+        status = bot.send_message(message.chat.id, f"🔍 Загружаю данные и провожу анализ {symbol}...")
+
+        technical_row = data_loader.get_symbol_market_data(symbol)
+
+        if technical_row is None:
+            safe_edit_message(
+                message.chat.id,
+                status.message_id,
+                f"❌ Не удалось загрузить рыночные данные по {symbol}."
+            )
+            return
 
         technical_data = {
-            "rsi": first_symbol.get("rsi", 50),
-            "sma_50": first_symbol.get("sma_50", 0),
-            "sma_200": first_symbol.get("sma_200", 0),
-            "close": first_symbol.get("close", 0),
-            "volume": first_symbol.get("volume", 0),
-            "high": first_symbol.get("high", 0),
-            "low": first_symbol.get("low", 0),
+            "rsi": technical_row.get("rsi", 50),
+            "sma_50": technical_row.get("sma_50", 0),
+            "sma_200": technical_row.get("sma_200", 0),
+            "close": technical_row.get("close", 0),
+            "volume": technical_row.get("volume", 0),
+            "high": technical_row.get("high", 0),
+            "low": technical_row.get("low", 0),
         }
 
         news_titles = data_loader.get_news_for_symbol(symbol)
@@ -193,7 +266,7 @@ def analyze(message):
         bot.send_message(
             message.chat.id,
             f"📅 Актуально на: {datetime.now().strftime('%d.%m.%Y %H:%M:%S')}",
-            reply_markup=build_refresh_keyboard()
+            reply_markup=build_refresh_keyboard(symbol)
         )
 
     except Exception as e:
@@ -204,17 +277,19 @@ def analyze(message):
 @bot.message_handler(commands=["compare"])
 def compare(message):
     try:
-        parts = message.text.strip().split()
+        symbol_a, symbol_b = parse_compare_command(message.text)
 
-        if len(parts) != 3:
+        if not symbol_a or not symbol_b:
             bot.reply_to(
                 message,
-                "Использование:\n/compare AAPL MSFT\n\nФормат: /compare <ТИКЕР_A> <ТИКЕР_B>"
+                "Использование:\n"
+                "/compare AAPL MSFT\n\n"
+                "Формат: /compare <ТИКЕР_A> <ТИКЕР_B>\n\n"
+                "Примеры:\n"
+                "/compare TSLA NVDA\n"
+                "/compare BTC-USD ETH-USD"
             )
             return
-
-        symbol_a = parts[1].upper()
-        symbol_b = parts[2].upper()
 
         if symbol_a == symbol_b:
             bot.reply_to(message, "❌ Нужно указать два разных тикера.")
@@ -259,14 +334,27 @@ def compare(message):
 
 @bot.callback_query_handler(func=lambda call: True)
 def callback_handler(call):
-    if call.data == "refresh":
-        class FakeMessage:
-            def __init__(self, chat_id):
-                self.chat = type("obj", (object,), {"id": chat_id})
+    try:
+        if call.data.startswith("refresh:"):
+            symbol = call.data.split(":", 1)[1].strip().upper()
 
-        fake_message = FakeMessage(call.message.chat.id)
-        analyze(fake_message)
-        bot.answer_callback_query(call.id, "Анализ обновлен")
+            class FakeMessage:
+                def __init__(self, chat_id, text):
+                    self.chat = type("obj", (object,), {"id": chat_id})
+                    self.text = text
+
+            fake_message = FakeMessage(call.message.chat.id, f"/analyze {symbol}")
+            analyze(fake_message)
+            bot.answer_callback_query(call.id, f"Анализ {symbol} обновлен")
+            return
+
+        if call.data == "refresh":
+            bot.answer_callback_query(call.id, "Обновление без тикера недоступно")
+            return
+
+    except Exception as e:
+        logger.error(f"Callback error: {e}", exc_info=True)
+        bot.answer_callback_query(call.id, "❌ Ошибка обновления")
 
 
 @bot.message_handler(func=lambda message: True)
