@@ -1,136 +1,172 @@
-# llm_manager.py
 import logging
-import random
-from datetime import datetime
+import requests
 
 logger = logging.getLogger(__name__)
 
+
 class LLMManager:
-    def __init__(self):
-        self.model_type = "mock"  # Можно заменить на "openai" или "local"
-        
-        # Если используете OpenAI, раскомментируйте:
-        # import openai
-        # openai.api_key = Config.OPENAI_API_KEY
-    
+    def __init__(self, model="qwen2.5:7b", base_url="http://127.0.0.1:11434"):
+        self.model = model
+        self.base_url = base_url.rstrip("/")
+
     def build_prompt(self, symbol, technical_data, sentiment_data, news_titles):
-        """Построение промпта для LLM"""
-        
-        # Форматируем числовые значения
-        rsi = technical_data.get('rsi', 50)
-        sma_50 = technical_data.get('sma_50', 0)
-        price = technical_data.get('close', 0)
-        volume = technical_data.get('volume', 0)
-        
-        # Форматируем новости
-        news_text = ""
-        for i, title in enumerate(news_titles[:3], 1):
-            news_text += f"{i}. {title}\n"
-        
-        if not news_text:
-            news_text = "Нет доступных новостей за последний период.\n"
-        
-        prompt = f"""Analyze this market data:
+        rsi = technical_data.get("rsi", 50)
+        sma_50 = technical_data.get("sma_50", 0)
+        sma_200 = technical_data.get("sma_200", 0)
+        price = technical_data.get("close", 0)
+        volume = technical_data.get("volume", 0)
+        high = technical_data.get("high", 0)
+        low = technical_data.get("low", 0)
 
-Symbol: {symbol}
-RSI: {rsi:.2f}
-SMA_50: ${sma_50:.2f}
-Price: ${price:.2f}
-Volume: {volume:,.0f}
-Sentiment: {sentiment_data['label']} (score: {sentiment_data['score']:.2f})
+        news_block = ""
+        for i, title in enumerate(news_titles[:5], 1):
+            news_block += f"{i}. {title}\n"
 
-Recent News:
-{news_text}
+        if not news_block:
+            news_block = "Нет значимых новостей.\n"
 
-Provide analysis with:
-1. Current market condition (2-3 sentences)
-2. Key technical signals (2 bullet points)
-3. Sentiment context from news
-4. Possible scenarios: bullish/bearish/neutral with brief reasoning
-5. Risk factors to watch
+        prompt = f"""
+System:
+Ты - осторожный финансовый аналитик, который готовит исключительно образовательный анализ рынка.
+Твоя задача - объяснять рыночную ситуацию, а не давать инвестиционные советы.
 
-Format for mobile reading. Use emojis. Keep under 300 words.
-Respond in Russian.
+Строгие правила:
+- Никогда не давай прямых рекомендаций: запрещены формулировки «покупать», «продавать», «открывать позицию», «входить», «шортить», «лонговать».
+- Никогда не обещай рост, падение или гарантированный исход.
+- Используй вероятностные и осторожные формулировки: «может указывать», «способно сигнализировать», «вероятен сценарий», «данные не исключают».
+- Если сигналы слабые, смешанные или противоречивые - прямо укажи это.
+- Если новостной фон слабый или нейтральный - скажи об этом явно.
+- Не преувеличивай значение одного индикатора.
+- Не делай категоричных выводов без достаточных оснований.
+- Пиши кратко, структурированно и понятно.
+- Ответ должен быть удобен для чтения в Telegram.
+- Допустимы умеренные эмодзи, но без перегруза.
 
-⚠️ Important: This is educational analysis only, not investment advice."""
-        
-        return prompt
-    
+User:
+Проанализируй следующие рыночные данные.
+
+Инструмент: {symbol}
+Таймфрейм: 1D
+
+Технические данные:
+- RSI: {rsi:.2f}
+- SMA 50: {sma_50:.2f}
+- SMA 200: {sma_200:.2f}
+- Цена: {price:.2f}
+- High: {high:.2f}
+- Low: {low:.2f}
+- Объем: {volume:,.0f}
+
+Сентимент:
+- Метка: {sentiment_data.get('label', 'neutral')}
+- Оценка: {sentiment_data.get('score', 0):.2f}
+
+Последние новости:
+{news_block}
+
+Сформируй ответ строго на русском языке и строго в этой структуре:
+
+📊 Анализ {symbol}
+
+1️⃣ Текущая ситуация
+2-3 предложения. Кратко опиши общую картину рынка.
+Укажи, выглядит ли ситуация нейтральной, умеренно позитивной, умеренно негативной или смешанной.
+Если данных недостаточно для сильного вывода - скажи это.
+
+2️⃣ Технические сигналы
+Ровно 2 пункта.
+Каждый пункт должен быть коротким и опираться на данные.
+Можно использовать RSI, цену относительно SMA 50 и SMA 200, диапазон high-low, объем.
+
+3️⃣ Новостной фон
+1-2 предложения.
+Кратко объясни, поддерживает ли новостной фон движение, выглядит ли он нейтральным или создает неопределенность.
+
+4️⃣ Сценарии
+Дай 3 сценария:
+🐂 Бычий: кратко
+🐻 Медвежий: кратко
+⚖️ Нейтральный: кратко
+
+Для каждого сценария укажи условие или логику, при которой он возможен.
+Не используй язык рекомендаций.
+
+5️⃣ Риски
+Дай 2-3 коротких пункта.
+Это должны быть реальные факторы неопределенности: слабость сигнала, смешанные данные, волатильность, реакция на новости, поведение около средних и т.д.
+
+Дополнительные ограничения:
+- Не более 300 слов.
+- Не используй длинные абзацы.
+- Не повторяй одни и те же мысли разными словами.
+- Не пиши общие фразы без привязки к данным.
+- Не используй английский язык в ответе.
+- Не используй дисклеймер длиннее одной строки.
+
+Последняя строка ответа должна быть ровно такой:
+⚠️ Данный материал носит исключительно образовательный характер и не является инвестиционной рекомендацией.
+"""
+        return prompt.strip()
+
     def generate_analysis(self, prompt):
-        """Генерация анализа через LLM"""
+        url = f"{self.base_url}/api/generate"
+        payload = {
+            "model": self.model,
+            "prompt": prompt,
+            "stream": False,
+            "options": {
+                "temperature": 0.35,
+                "top_p": 0.9,
+                "num_predict": 420,
+                "repeat_penalty": 1.1
+            }
+        }
+
         try:
-            # Если у вас есть OpenAI API, раскомментируйте этот блок:
-            # response = openai.ChatCompletion.create(
-            #     model="gpt-3.5-turbo",
-            #     messages=[
-            #         {"role": "system", "content": "You are a financial analyst providing educational content only. Never give direct buy/sell advice."},
-            #         {"role": "user", "content": prompt}
-            #     ],
-            #     max_tokens=500,
-            #     temperature=0.7
-            # )
-            # return response.choices[0].message.content
-            
-            # Пока используем заглушку
-            return self._mock_generate(prompt)
-            
+            response = requests.post(url, json=payload, timeout=180)
+            response.raise_for_status()
+            data = response.json()
+
+            result = data.get("response", "").strip()
+            if not result:
+                return "⚠️ LLM вернула пустой ответ."
+
+            return self._clean_response(result)
+
+        except requests.exceptions.ConnectionError:
+            logger.error("Cannot connect to Ollama", exc_info=True)
+            return "⚠️ Не удалось подключиться к Ollama. Проверь, что запущен `ollama serve`."
+
+        except requests.exceptions.Timeout:
+            logger.error("Ollama timeout", exc_info=True)
+            return "⚠️ LLM отвечает слишком долго. Попробуйте позже."
+
         except Exception as e:
-            logger.error(f"LLM generation error: {e}")
-            return "⚠️ Ошибка при генерации анализа. Попробуйте позже."
-    
-    def _mock_generate(self, prompt):
-        """Заглушка для тестирования без реальной LLM"""
-        
-        # Извлекаем символ из промпта
-        symbol = "акции"
-        for line in prompt.split('\n'):
-            if line.startswith("Symbol:"):
-                symbol = line.split(":")[1].strip()
+            logger.error(f"LLM generation error: {e}", exc_info=True)
+            return f"⚠️ Ошибка генерации анализа: {str(e)}"
+
+    def _clean_response(self, text):
+        cleaned = text.replace("\r\n", "\n").strip()
+
+        bad_phrases = [
+            "покупать",
+            "продавать",
+            "открывать позицию",
+            "входить в позицию",
+            "лонг",
+            "шорт"
+        ]
+
+        lowered = cleaned.lower()
+        for phrase in bad_phrases:
+            if phrase in lowered:
+                cleaned += (
+                    "\n\n⚠️ Данный текст автоматически скорректирован: "
+                    "в ответе не должны содержаться прямые инвестиционные рекомендации."
+                )
                 break
-        
-        # Извлекаем RSI
-        rsi = 50
-        for line in prompt.split('\n'):
-            if line.startswith("RSI:"):
-                try:
-                    rsi = float(line.split(":")[1].strip())
-                except:
-                    pass
-                break
-        
-        # Генерируем анализ в зависимости от RSI
-        if rsi > 70:
-            technical_signal = "RSI указывает на перекупленность рынка, возможна коррекция"
-            scenario = "🐻 Медвежий: Высокая вероятность коррекции в ближайшие сессии"
-        elif rsi < 30:
-            technical_signal = "RSI указывает на перепроданность, возможен отскок"
-            scenario = "🐂 Бычий: Потенциал для восстановления после перепродажи"
-        else:
-            technical_signal = "RSI находится в нейтральной зоне, тренд не определен"
-            scenario = "⚖️ Нейтральный: Консолидация в текущем диапазоне"
-        
-        return f"""
-📊 *Анализ {symbol}*
 
-1️⃣ *Текущая рыночная ситуация*
-Рынок демонстрирует признаки консолидации после недавнего движения. Цена находится вблизи ключевых уровней, что указывает на возможный выбор направления в ближайшие сессии. Объемы торгов остаются в средних значениях, что говорит об отсутствии сильного импульса.
+        if len(cleaned) > 3900:
+            cleaned = cleaned[:3900] + "\n\n...текст сокращен"
 
-2️⃣ *Ключевые технические сигналы*
-• {technical_signal}
-• Цена торгуется выше SMA 50, что может рассматриваться как умеренно бычий сигнал
-
-3️⃣ *Новостной фон*
-Согласно последним новостям, рыночные настроения остаются смешанными. Инвесторы оценивают макроэкономические данные и корпоративные отчеты. Новостной фон не оказывает значительного влияния на краткосрочную динамику.
-
-4️⃣ *Возможные сценарии*
-{scenario}
-• При пробое ключевых уровней возможно ускорение движения в направлении пробоя
-• При отсутствии новых драйверов вероятно сохранение текущего диапазона
-
-5️⃣ *Риски для наблюдения*
-• Волатильность может возрасти перед выходом важных макроэкономических данных
-• Следите за объемами торгов - их снижение может указывать на отсутствие уверенности у участников рынка
-• Внешние факторы (геополитика, новости регуляторов) могут оказать неожиданное влияние
-
-⚠️ *Важно:* Данный анализ носит образовательный характер и не является инвестиционной рекомендацией. Все инвестиционные решения принимайте самостоятельно после консультации с финансовым советником.
-        """
+        return cleaned
