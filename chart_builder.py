@@ -25,13 +25,15 @@ class ChartBuilder:
 
         fig, ax = plt.subplots(figsize=(12, 6))
 
-        # Фон по дням
+        start_a = df.iloc[0]["A_norm"]
+        start_b = df.iloc[0]["B_norm"]
+
         for i in range(len(df) - 1):
             start = df.iloc[i]["date"]
             end = df.iloc[i + 1]["date"]
 
-            a_val = df.iloc[i]["A_norm"]
-            b_val = df.iloc[i]["B_norm"]
+            a_val = df.iloc[i]["A_norm"] - start_a
+            b_val = df.iloc[i]["B_norm"] - start_b
 
             if b_val > a_val:
                 color = "#dbeafe"  # синий фон
@@ -42,7 +44,6 @@ class ChartBuilder:
 
             ax.axvspan(start, end, color=color, alpha=0.7)
 
-        # Линии
         ax.plot(df["date"], df["A_norm"], linewidth=2, label=symbol_a)
         ax.plot(df["date"], df["B_norm"], linewidth=2, label=symbol_b)
 
@@ -62,6 +63,29 @@ class ChartBuilder:
         plt.close(fig)
 
         logger.info(f"Comparison chart saved: {filepath}")
+        return filepath
+
+    def export_comparison_csv(self, df, symbol_a, symbol_b):
+        """
+        Экспорт данных сравнения в CSV.
+        """
+        if df is None or df.empty:
+            raise ValueError("Пустые данные для экспорта CSV")
+
+        export_df = df.copy()
+
+        if "date" in export_df.columns:
+            try:
+                export_df["date"] = export_df["date"].astype(str)
+            except Exception:
+                pass
+
+        filename = f"compare_{symbol_a}_{symbol_b}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
+        filepath = os.path.join(self.output_dir, filename)
+
+        export_df.to_csv(filepath, index=False, encoding="utf-8-sig")
+
+        logger.info(f"Comparison CSV saved: {filepath}")
         return filepath
 
     def build_summary(self, df, symbol_a, symbol_b):

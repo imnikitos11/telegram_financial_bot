@@ -1,4 +1,3 @@
-# run.py - новая рабочая версия
 import os
 import sys
 import ssl
@@ -20,30 +19,19 @@ from llm_manager import LLMManager
 from chart_builder import ChartBuilder
 
 
-# =========================
-# Загрузка переменных
-# =========================
 load_dotenv()
 TOKEN = os.getenv("TELEGRAM_TOKEN")
 
 if not TOKEN:
-    print("❌ Токен не найден в файле .env")
+    print("❌ Токен не найден в .env")
     sys.exit(1)
 
-
-# =========================
-# Логирование
-# =========================
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 )
 logger = logging.getLogger(__name__)
 
-
-# =========================
-# SSL / requests session
-# =========================
 try:
     ssl_context = ssl.create_default_context(cafile="/etc/ssl/certs/ca-certificates.crt")
 except Exception:
@@ -64,10 +52,6 @@ apihelper.session = session
 apihelper.CONNECT_TIMEOUT = 60
 apihelper.READ_TIMEOUT = 90
 
-
-# =========================
-# Инициализация бота и модулей
-# =========================
 bot = telebot.TeleBot(TOKEN)
 data_loader = DataLoader()
 sentiment_analyzer = SentimentAnalyzer()
@@ -75,9 +59,6 @@ llm_manager = LLMManager(model="qwen2.5:7b", base_url="http://127.0.0.1:11434")
 chart_builder = ChartBuilder(output_dir="data")
 
 
-# =========================
-# Вспомогательные функции
-# =========================
 def safe_edit_message(chat_id, message_id, text):
     try:
         bot.edit_message_text(
@@ -104,11 +85,6 @@ def build_refresh_keyboard(symbol=None):
 
 
 def parse_analyze_command(text: str):
-    """
-    Поддерживает:
-    /analyze AAPL
-    /analyze@BotName AAPL
-    """
     if not text:
         return None
 
@@ -129,11 +105,6 @@ def parse_analyze_command(text: str):
 
 
 def parse_compare_command(text: str):
-    """
-    Поддерживает:
-    /compare AAPL MSFT
-    /compare@BotName AAPL MSFT
-    """
     if not text:
         return None, None
 
@@ -154,22 +125,17 @@ def parse_compare_command(text: str):
     return symbol_a, symbol_b
 
 
-# =========================
-# Команды
-# =========================
 @bot.message_handler(commands=["start"])
 def start(message):
     text = """
 🤖 *Финансовый Бот*
-
-Привет! Бот загружает реальные рыночные данные, анализирует новостной фон и формирует краткий отчет через локальную LLM.
 
 *Команды:*
 /analyze AAPL - Анализ выбранного тикера
 /compare AAPL MSFT - Сравнение двух тикеров за 30 дней
 /help - Помощь
 
-⚠️ *Важно:* Только образовательный анализ.
+⚠️ Только образовательный анализ.
     """
     bot.reply_to(message, text, parse_mode="Markdown")
 
@@ -179,9 +145,7 @@ def help_cmd(message):
     text = """
 📚 *Помощь*
 
-*Доступные команды:*
-/start - Приветствие
-/help - Эта справка
+*Команды:*
 /analyze AAPL - Анализ выбранного тикера
 /compare AAPL MSFT - Сравнение двух тикеров за 30 дней
 
@@ -191,13 +155,10 @@ def help_cmd(message):
 `/compare AAPL MSFT`
 `/compare TSLA NVDA`
 
-*Что делает бот:*
-- загружает рыночные данные
-- считает технические показатели
-- получает новости
-- оценивает новостной фон
-- формирует текст анализа через локальную модель
-- строит график сравнения двух тикеров
+После `/compare` бот отправляет:
+- график
+- summary
+- CSV с данными
 
 ⚠️ Анализ не является инвестиционной рекомендацией.
     """
@@ -295,7 +256,7 @@ def compare(message):
             bot.reply_to(message, "❌ Нужно указать два разных тикера.")
             return
 
-        bot.send_chat_action(message.chat.id, "upload_photo")
+        bot.send_chat_action(message.chat.id, "upload_document")
         status = bot.send_message(
             message.chat.id,
             f"📈 Строю сравнение {symbol_a} vs {symbol_b} за 30 дней..."
@@ -312,6 +273,7 @@ def compare(message):
             return
 
         chart_path = chart_builder.build_comparison_chart(df, symbol_a, symbol_b)
+        csv_path = chart_builder.export_comparison_csv(df, symbol_a, symbol_b)
         summary = chart_builder.build_summary(df, symbol_a, symbol_b)
 
         safe_edit_message(
@@ -325,6 +287,13 @@ def compare(message):
                 message.chat.id,
                 photo,
                 caption=summary[:1000]
+            )
+
+        with open(csv_path, "rb") as document:
+            bot.send_document(
+                message.chat.id,
+                document,
+                caption=f"CSV-экспорт данных для {symbol_a} vs {symbol_b}"
             )
 
     except Exception as e:
@@ -362,9 +331,6 @@ def echo(message):
     bot.reply_to(message, "Отправьте /help для списка команд")
 
 
-# =========================
-# Запуск
-# =========================
 if __name__ == "__main__":
     print("\n" + "=" * 50)
     print("🚀 Запуск финансового бота")
